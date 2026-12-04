@@ -163,6 +163,7 @@ scripts/e2e-local-k8s.sh
 | `VPN_GATEWAY` | Yes | - | FortiVPN gateway hostname |
 | `VPN_PORT` | No | `443` | FortiVPN gateway port |
 | `TRUSTED_CERT` | No | - | Gateway certificate SHA-256 digest for validation, hex-encoded (as printed by openfortivpn) |
+| `VPN_ALLOWED_SOURCES` | No | - | Space-separated addresses or CIDRs allowed to send traffic into the tunnel; everything else is dropped. Unset allows all |
 
 #### BGP Container
 | Variable | Required | Default | Description |

@@ -133,6 +133,20 @@ setup_nat() {
         echo "Added MSS clamping for $vpn_interface (MTU $(cat /sys/class/net/"$vpn_interface"/mtu 2>/dev/null))"
     fi
 
+    # Only VPN_ALLOWED_SOURCES may send traffic into the tunnel. In mangle, so no ACCEPT in the
+    # filter table (k3s adds its own) can let other sources through, and on ppp+ so it holds
+    # whichever ppp interface comes up.
+    if [ -n "${VPN_ALLOWED_SOURCES:-}" ]; then
+        iptables -t mangle -N VPN_SOURCES 2>/dev/null || iptables -t mangle -F VPN_SOURCES
+        for src in $VPN_ALLOWED_SOURCES; do
+            iptables -t mangle -A VPN_SOURCES -s "$src" -j RETURN
+        done
+        iptables -t mangle -A VPN_SOURCES -j DROP
+        iptables -t mangle -C FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null \
+            || iptables -t mangle -I FORWARD -o ppp+ -j VPN_SOURCES
+        echo "Tunnel limited to: $VPN_ALLOWED_SOURCES"
+    fi
+
     # Mark NAT as configured
     NAT_CONFIGURED=true
     
