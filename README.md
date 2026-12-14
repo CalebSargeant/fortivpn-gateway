@@ -277,7 +277,9 @@ kubectl exec -n networking <pod> -c vpn -- ipset list -t
 ```
 
 Only `veth*` ports count as the VM's side, as the bridge CNI (Multus, KubeVirt) names them; a
-libvirt `vnet*` or plain `tap*` guest isn't covered. It needs a split tunnel: with only a default
+libvirt `vnet*` or plain `tap*` guest isn't covered. Such a VM must reach the tunnel through the
+router: with a route via the node's own address it crosses the node once, that pass is untracked,
+and it leaves the tunnel without NAT. It needs a split tunnel: with only a default
 route on ppp, `fortivpn-routes` stays empty and the log says "0 routes". The rules and sets live
 in the node's network namespace (`hostNetwork`), so they stay after `VPN_LAN_BRIDGE` is unset.
 Remove them by hand:
