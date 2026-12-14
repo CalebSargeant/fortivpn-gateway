@@ -76,6 +76,11 @@ get_active_vpn_interface() {
     return 1
 }
 
+# Add a rule at the top of raw PREROUTING unless it is there already.
+add_raw_rule() {
+    iptables -t raw -C PREROUTING "$@" 2>/dev/null || iptables -t raw -I PREROUTING "$@"
+}
+
 # Let hosts bridged on this node's LAN bridge use the tunnel. A VM or pod with a leg on the
 # bridge reaches the tunnel through the router, so its packets cross this node twice: bridged
 # out to the router, then routed back in and into the tunnel. br_netfilter (k3s turns it on)
@@ -94,9 +99,10 @@ setup_bridge_hairpin() {
     fi
 
     # openfortivpn adds its routes just after the interface comes up: wait until they settle.
+    # The ppp peer's route (proto kernel) is there before them, so it doesn't count.
     local previous=-1 current tries=0
     while [ $tries -lt 30 ]; do
-        current=$(ip -4 route show dev "$vpn_interface" | grep -vc '^default')
+        current=$(ip -4 route show dev "$vpn_interface" | grep -vc -e '^default' -e ' proto kernel ')
         if [ "$current" -gt 0 ] && [ "$current" -eq "$previous" ]; then
             break
         fi
@@ -105,7 +111,10 @@ setup_bridge_hairpin() {
         tries=$((tries + 1))
     done
 
-    ipset create fortivpn-sources hash:net -exist
+    if ! ipset create fortivpn-sources hash:net -exist; then
+        echo "WARNING: ipset is not usable here (ip_set module not loaded?), skipping the bridged hairpin rules"
+        return 0
+    fi
     ipset flush fortivpn-sources
     for src in $VPN_ALLOWED_SOURCES; do
         ipset add fortivpn-sources "$src" -exist
@@ -114,7 +123,7 @@ setup_bridge_hairpin() {
     ipset create fortivpn-routes hash:net -exist
     ipset flush fortivpn-routes
     ip -4 route show dev "$vpn_interface" \
-        | awk '$1 != "default" && $1 !~ /^169\.254\./ {print $1}' \
+        | awk '$1 != "default" && !/ proto kernel / {print $1}' \
         | while read -r net; do ipset add fortivpn-routes "$net" -exist; done
 
     # Out: from a VM's port (the bridge CNI names them veth*) towards the router.
@@ -125,8 +134,10 @@ setup_bridge_hairpin() {
     local back=(-i "$bridge" -m physdev ! --physdev-in "veth+"
         -m set --match-set fortivpn-routes src -m set --match-set fortivpn-sources dst
         -m addrtype ! --dst-type LOCAL -j CT --notrack)
-    iptables -t raw -C PREROUTING "${out[@]}" 2>/dev/null || iptables -t raw -I PREROUTING "${out[@]}"
-    iptables -t raw -C PREROUTING "${back[@]}" 2>/dev/null || iptables -t raw -I PREROUTING "${back[@]}"
+    if ! add_raw_rule "${out[@]}" || ! add_raw_rule "${back[@]}"; then
+        echo "WARNING: could not add the bridged hairpin rules, the fix is not active"
+        return 0
+    fi
 
     local routes
     routes=$(ipset list -t fortivpn-routes | awk -F': ' '/^Number of entries/ {print $2}')

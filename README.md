@@ -164,7 +164,7 @@ scripts/e2e-local-k8s.sh
 | `VPN_PORT` | No | `443` | FortiVPN gateway port |
 | `TRUSTED_CERT` | No | - | Gateway certificate SHA-256 digest for validation, hex-encoded (as printed by openfortivpn) |
 | `VPN_ALLOWED_SOURCES` | No | - | Space-separated addresses or CIDRs allowed to send traffic into the tunnel; everything else is dropped. Unset allows all |
-| `VPN_LAN_BRIDGE` | No | - | The node's LAN bridge (e.g. `br0`) when VMs or pods bridged on it use the tunnel; see below. Needs `VPN_ALLOWED_SOURCES` |
+| `VPN_LAN_BRIDGE` | No | - | The node's LAN bridge (e.g. `br0`) when VMs or pods attached to it through the bridge CNI (`veth*` ports) use the tunnel; see below. Needs `VPN_ALLOWED_SOURCES` and a split tunnel |
 
 #### BGP Container
 | Variable | Required | Default | Description |
@@ -274,6 +274,16 @@ routes. Check the rules and sets:
 ```bash
 kubectl exec -n networking <pod> -c vpn -- iptables -t raw -S PREROUTING | grep fortivpn
 kubectl exec -n networking <pod> -c vpn -- ipset list -t
+```
+
+Only `veth*` ports count as the VM's side, as the bridge CNI (Multus, KubeVirt) names them; a
+libvirt `vnet*` or plain `tap*` guest isn't covered. It needs a split tunnel: with only a default
+route on ppp, `fortivpn-routes` stays empty and the log says "0 routes". The rules and sets live
+in the node's network namespace (`hostNetwork`), so they stay after `VPN_LAN_BRIDGE` is unset.
+Remove them by hand:
+```bash
+kubectl exec -n networking <pod> -c vpn -- sh -c \
+  'iptables -t raw -S PREROUTING | grep fortivpn | sed "s/^-A /-D /" | while read -r r; do iptables -t raw $r; done; ipset destroy fortivpn-routes fortivpn-sources'
 ```
 
 ### VPN Routes Not Propagating
