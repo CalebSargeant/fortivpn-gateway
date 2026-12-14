@@ -164,6 +164,7 @@ scripts/e2e-local-k8s.sh
 | `VPN_PORT` | No | `443` | FortiVPN gateway port |
 | `TRUSTED_CERT` | No | - | Gateway certificate SHA-256 digest for validation, hex-encoded (as printed by openfortivpn) |
 | `VPN_ALLOWED_SOURCES` | No | - | Space-separated addresses or CIDRs allowed to send traffic into the tunnel; everything else is dropped. Unset allows all |
+| `VPN_LAN_BRIDGE` | No | - | The node's LAN bridge (e.g. `br0`) when VMs or pods bridged on it use the tunnel; see below. Needs `VPN_ALLOWED_SOURCES` |
 
 #### BGP Container
 | Variable | Required | Default | Description |
@@ -261,6 +262,18 @@ server's full-size segments are dropped. The vpn container clamps the TCP MSS of
 connections to the tunnel's MTU; check the rule is there:
 ```bash
 kubectl exec -n networking <pod> -c vpn -- iptables -t mangle -S FORWARD | grep TCPMSS
+```
+
+### A VM on the Gateway's Node Can't Use the Tunnel
+LAN hosts reach the tunnel, but a VM bridged on the gateway node's LAN bridge does not, even when
+it is in `VPN_ALLOWED_SOURCES`: its traffic to the tunnel times out after the node. Its packets
+cross the node twice, bridged out to the router and routed back in, and the first pass's
+conntrack entry (br_netfilter) stops MASQUERADE on the second. Set `VPN_LAN_BRIDGE` to the bridge,
+and the vpn container stops tracking the bridged pass between allowed sources and the tunnel's
+routes. Check the rules and sets:
+```bash
+kubectl exec -n networking <pod> -c vpn -- iptables -t raw -S PREROUTING | grep fortivpn
+kubectl exec -n networking <pod> -c vpn -- ipset list -t
 ```
 
 ### VPN Routes Not Propagating

@@ -76,6 +76,63 @@ get_active_vpn_interface() {
     return 1
 }
 
+# Let hosts bridged on this node's LAN bridge use the tunnel. A VM or pod with a leg on the
+# bridge reaches the tunnel through the router, so its packets cross this node twice: bridged
+# out to the router, then routed back in and into the tunnel. br_netfilter (k3s turns it on)
+# runs conntrack on the bridged pass, and the routed pass reuses that entry, whose NAT was
+# settled when nothing matched: MASQUERADE never runs, and the packets leave the tunnel with
+# their LAN address. Not tracking the bridged pass, both ways, lets the routed pass be tracked
+# and NATed on its own. Only between allowed sources and the tunnel's routes, so the rest of
+# the bridge's traffic is tracked as before.
+setup_bridge_hairpin() {
+    local vpn_interface=$1
+    local bridge=$VPN_LAN_BRIDGE
+
+    if [ ! -d "/sys/class/net/$bridge/bridge" ]; then
+        echo "WARNING: $bridge is not a bridge on this node, skipping the bridged hairpin rules"
+        return 0
+    fi
+
+    # openfortivpn adds its routes just after the interface comes up: wait until they settle.
+    local previous=-1 current tries=0
+    while [ $tries -lt 30 ]; do
+        current=$(ip -4 route show dev "$vpn_interface" | grep -vc '^default')
+        if [ "$current" -gt 0 ] && [ "$current" -eq "$previous" ]; then
+            break
+        fi
+        previous=$current
+        sleep 1
+        tries=$((tries + 1))
+    done
+
+    ipset create fortivpn-sources hash:net -exist
+    ipset flush fortivpn-sources
+    for src in $VPN_ALLOWED_SOURCES; do
+        ipset add fortivpn-sources "$src" -exist
+    done
+
+    ipset create fortivpn-routes hash:net -exist
+    ipset flush fortivpn-routes
+    ip -4 route show dev "$vpn_interface" \
+        | awk '$1 != "default" && $1 !~ /^169\.254\./ {print $1}' \
+        | while read -r net; do ipset add fortivpn-routes "$net" -exist; done
+
+    # Out: from a VM's port (the bridge CNI names them veth*) towards the router.
+    # Back: from the uplink to the VM, for flows the router sends somewhere else.
+    local out=(-i "$bridge" -m physdev --physdev-in "veth+"
+        -m set --match-set fortivpn-sources src -m set --match-set fortivpn-routes dst
+        -m addrtype ! --dst-type LOCAL -j CT --notrack)
+    local back=(-i "$bridge" -m physdev ! --physdev-in "veth+"
+        -m set --match-set fortivpn-routes src -m set --match-set fortivpn-sources dst
+        -m addrtype ! --dst-type LOCAL -j CT --notrack)
+    iptables -t raw -C PREROUTING "${out[@]}" 2>/dev/null || iptables -t raw -I PREROUTING "${out[@]}"
+    iptables -t raw -C PREROUTING "${back[@]}" 2>/dev/null || iptables -t raw -I PREROUTING "${back[@]}"
+
+    local routes
+    routes=$(ipset list -t fortivpn-routes | awk -F': ' '/^Number of entries/ {print $2}')
+    echo "Bridged hairpin on $bridge: $routes routes of $vpn_interface, sources $VPN_ALLOWED_SOURCES"
+}
+
 # Setup NAT/masquerading for VPN traffic
 setup_nat() {
     # Check if NAT has already been configured
@@ -145,6 +202,14 @@ setup_nat() {
         iptables -t mangle -C FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null \
             || iptables -t mangle -I FORWARD -o ppp+ -j VPN_SOURCES
         echo "Tunnel limited to: $VPN_ALLOWED_SOURCES"
+    fi
+
+    if [ -n "${VPN_LAN_BRIDGE:-}" ]; then
+        if [ -n "${VPN_ALLOWED_SOURCES:-}" ]; then
+            setup_bridge_hairpin "$vpn_interface"
+        else
+            echo "WARNING: VPN_LAN_BRIDGE needs VPN_ALLOWED_SOURCES, skipping the bridged hairpin rules"
+        fi
     fi
 
     # Mark NAT as configured
