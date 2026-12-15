@@ -7,11 +7,11 @@ resources:
   - ghcr-pull-secret.enc.yaml
 images:
   - name: ghcr.io/calebsargeant/fortivpn-gateway-cookie
-    newTag: v1.4.1 # {"$imagepolicy": "flux-system:cookie:tag"}
+    newTag: v1.5.0 # {"$imagepolicy": "flux-system:cookie:tag"}
   - name: ghcr.io/calebsargeant/fortivpn-gateway-vpn
-    newTag: v1.4.1 # {"$imagepolicy": "flux-system:vpn:tag"}
+    newTag: v1.5.0 # {"$imagepolicy": "flux-system:vpn:tag"}
   - name: ghcr.io/calebsargeant/fortivpn-gateway-bgp
-    newTag: v1.4.1 # {"$imagepolicy": "flux-system:bgp:tag"}
+    newTag: v1.5.0 # {"$imagepolicy": "flux-system:bgp:tag"}
 patches:
   # Only these may use the tunnel, all static leases on ff-crs1 except the router itself:
   #   .1   ff-crs1, whose DNS forwards samenlevingszaken.org, samenleving.org and locgov.nl
@@ -21,6 +21,10 @@ patches:
   #   .71  Caleb's iPhone
   # VPN_LAN_BRIDGE: win11 is bridged on br0 of the gateway's node (ff-vm1), so its tunnel
   # traffic crosses the node twice; see "A VM on the Gateway's Node" in the README.
+  # VPN_ALLOWED_FLOWS: pods on ff-vm1 follow the node's split routes too; this lets them
+  # reach the HR portal's range and nothing else in the tunnel. The source is the pod CIDR
+  # (10.42.0.0/16), but only ff-vm1's pods arrive unSNATed (flannel SNATs other nodes' pods
+  # to their node IP), so it is not a cluster-wide opening.
   - patch: |
       apiVersion: apps/v1
       kind: Deployment
@@ -36,3 +40,5 @@ patches:
                     value: "192.168.19.1 192.168.19.19 192.168.19.70 192.168.19.71"
                   - name: VPN_LAN_BRIDGE
                     value: br0
+                  - name: VPN_ALLOWED_FLOWS
+                    value: "10.42.0.0/16>185.46.182.0/24"
