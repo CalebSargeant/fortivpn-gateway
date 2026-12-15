@@ -209,10 +209,22 @@ setup_nat() {
         for src in $VPN_ALLOWED_SOURCES; do
             iptables -t mangle -A VPN_SOURCES -s "$src" -j RETURN
         done
+        # A source outside the list reaches only the destination its flow names.
+        for flow in ${VPN_ALLOWED_FLOWS:-}; do
+            flow_src=${flow%%>*}
+            flow_dst=${flow#*>}
+            if [ "$flow_src" = "$flow" ] || [ -z "$flow_src" ] || [ -z "$flow_dst" ] \
+                || [ "${flow_dst#*>}" != "$flow_dst" ]; then
+                echo "WARNING: skipping VPN_ALLOWED_FLOWS entry '$flow', expected source>destination"
+                continue
+            fi
+            iptables -t mangle -A VPN_SOURCES -s "$flow_src" -d "$flow_dst" -j RETURN \
+                || echo "WARNING: could not add VPN_ALLOWED_FLOWS entry '$flow'"
+        done
         iptables -t mangle -A VPN_SOURCES -j DROP
         iptables -t mangle -C FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null \
             || iptables -t mangle -I FORWARD -o ppp+ -j VPN_SOURCES
-        echo "Tunnel limited to: $VPN_ALLOWED_SOURCES"
+        echo "Tunnel limited to: $VPN_ALLOWED_SOURCES${VPN_ALLOWED_FLOWS:+, flows: $VPN_ALLOWED_FLOWS}"
     fi
 
     if [ -n "${VPN_LAN_BRIDGE:-}" ]; then
