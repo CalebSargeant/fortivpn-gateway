@@ -22,7 +22,9 @@ patches:
   # VPN_LAN_BRIDGE: win11 is bridged on br0 of the gateway's node (ff-vm1), so its tunnel
   # traffic crosses the node twice; see "A VM on the Gateway's Node" in the README.
   # VPN_ALLOWED_FLOWS: pods on ff-vm1 follow the node's split routes too; this lets them
-  # reach the HR portal's range and nothing else in the tunnel.
+  # reach the HR portal's range and nothing else in the tunnel. The source is the pod CIDR
+  # (10.42.0.0/16), but only ff-vm1's pods arrive unSNATed (flannel SNATs other nodes' pods
+  # to their node IP), so it is not a cluster-wide opening.
   - patch: |
       apiVersion: apps/v1
       kind: Deployment
