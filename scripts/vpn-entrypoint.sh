@@ -225,6 +225,8 @@ setup_nat() {
         iptables -t mangle -C FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null \
             || iptables -t mangle -I FORWARD -o ppp+ -j VPN_SOURCES
         echo "Tunnel limited to: $VPN_ALLOWED_SOURCES${VPN_ALLOWED_FLOWS:+, flows: $VPN_ALLOWED_FLOWS}"
+    elif [ -n "${VPN_ALLOWED_FLOWS:-}" ]; then
+        echo "WARNING: VPN_ALLOWED_FLOWS needs VPN_ALLOWED_SOURCES, ignoring it (tunnel is unrestricted)"
     fi
 
     if [ -n "${VPN_LAN_BRIDGE:-}" ]; then
