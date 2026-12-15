@@ -164,6 +164,7 @@ scripts/e2e-local-k8s.sh
 | `VPN_PORT` | No | `443` | FortiVPN gateway port |
 | `TRUSTED_CERT` | No | - | Gateway certificate SHA-256 digest for validation, hex-encoded (as printed by openfortivpn) |
 | `VPN_ALLOWED_SOURCES` | No | - | Space-separated addresses or CIDRs allowed to send traffic into the tunnel; everything else is dropped. Unset allows all |
+| `VPN_ALLOWED_FLOWS` | No | - | Space-separated `source>destination` pairs (addresses or CIDRs) that may use the tunnel although the source is not in `VPN_ALLOWED_SOURCES`, e.g. `10.42.0.0/16>203.0.113.0/24` so pods on the gateway's node reach one split route and nothing else. Needs `VPN_ALLOWED_SOURCES` |
 | `VPN_LAN_BRIDGE` | No | - | The node's LAN bridge (e.g. `br0`) when VMs or pods attached to it through the bridge CNI (`veth*` ports) use the tunnel; see below. Needs `VPN_ALLOWED_SOURCES` and a split tunnel |
 
 #### BGP Container
