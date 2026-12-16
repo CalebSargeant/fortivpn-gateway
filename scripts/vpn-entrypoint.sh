@@ -206,8 +206,10 @@ setup_nat() {
     # whichever ppp interface comes up.
     if [ -n "${VPN_ALLOWED_SOURCES:-}" ]; then
         iptables -t mangle -N VPN_SOURCES 2>/dev/null || iptables -t mangle -F VPN_SOURCES
+        # DROP goes in first, so a flushed or empty chain never falls through to RETURN.
+        iptables -t mangle -A VPN_SOURCES -j DROP
         for src in $VPN_ALLOWED_SOURCES; do
-            iptables -t mangle -A VPN_SOURCES -s "$src" -j RETURN
+            iptables -t mangle -I VPN_SOURCES 1 -s "$src" -j RETURN
         done
         # A source outside the list reaches only the destination its flow names.
         for flow in ${VPN_ALLOWED_FLOWS:-}; do
@@ -218,15 +220,22 @@ setup_nat() {
                 echo "WARNING: skipping VPN_ALLOWED_FLOWS entry '$flow', expected source>destination"
                 continue
             fi
-            iptables -t mangle -A VPN_SOURCES -s "$flow_src" -d "$flow_dst" -j RETURN \
+            iptables -t mangle -I VPN_SOURCES 1 -s "$flow_src" -d "$flow_dst" -j RETURN \
                 || echo "WARNING: could not add VPN_ALLOWED_FLOWS entry '$flow'"
         done
-        iptables -t mangle -A VPN_SOURCES -j DROP
+        # ppp+ and tun+ cover the PPP and tun0 fallback interfaces.
         iptables -t mangle -C FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null \
             || iptables -t mangle -I FORWARD -o ppp+ -j VPN_SOURCES
+        iptables -t mangle -C FORWARD -o tun+ -j VPN_SOURCES 2>/dev/null \
+            || iptables -t mangle -I FORWARD -o tun+ -j VPN_SOURCES
         echo "Tunnel limited to: $VPN_ALLOWED_SOURCES${VPN_ALLOWED_FLOWS:+, flows: $VPN_ALLOWED_FLOWS}"
     elif [ -n "${VPN_ALLOWED_FLOWS:-}" ]; then
         echo "WARNING: VPN_ALLOWED_FLOWS needs VPN_ALLOWED_SOURCES, ignoring it (tunnel is unrestricted)"
+    else
+        # Unset: remove the jumps and chain left by a previous run (host mangle table outlives the pod).
+        while iptables -t mangle -D FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null; do :; done
+        while iptables -t mangle -D FORWARD -o tun+ -j VPN_SOURCES 2>/dev/null; do :; done
+        iptables -t mangle -F VPN_SOURCES 2>/dev/null && iptables -t mangle -X VPN_SOURCES 2>/dev/null || true
     fi
 
     if [ -n "${VPN_LAN_BRIDGE:-}" ]; then
