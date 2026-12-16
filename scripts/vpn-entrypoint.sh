@@ -144,6 +144,38 @@ setup_bridge_hairpin() {
     echo "Bridged hairpin on $bridge: $routes routes of $vpn_interface, sources $VPN_ALLOWED_SOURCES"
 }
 
+# Remove every FORWARD jump to VPN_SOURCES whose output interface is not listed in the arguments.
+prune_vpn_sources_jumps() {
+    local rule keep
+    local -a parts
+    while IFS= read -r rule; do
+        read -ra parts <<< "$rule"
+        # Only the form this script creates: -A FORWARD -o <iface> -j VPN_SOURCES
+        [ "${#parts[@]}" -eq 6 ] && [ "${parts[0]}" = "-A" ] && [ "${parts[1]}" = "FORWARD" ] \
+            && [ "${parts[2]}" = "-o" ] && [ "${parts[4]}" = "-j" ] && [ "${parts[5]}" = "VPN_SOURCES" ] || continue
+        for keep in "$@"; do
+            [ "$keep" = "${parts[3]}" ] && continue 2
+        done
+        iptables -t mangle -D FORWARD -o "${parts[3]}" -j VPN_SOURCES 2>/dev/null
+    done < <(iptables -t mangle -S FORWARD 2>/dev/null)
+}
+
+# Drop the VPN_SOURCES chain and its jumps, left by a previous run (the host mangle table outlives the pod).
+remove_vpn_sources_chain() {
+    prune_vpn_sources_jumps
+    iptables -t mangle -F VPN_SOURCES 2>/dev/null && iptables -t mangle -X VPN_SOURCES 2>/dev/null || true
+}
+
+# Empty VPN_SOURCES down to its trailing DROP without ever leaving it empty: an empty chain
+# returns to FORWARD, and the jumps into it may already be in place from a previous run.
+reset_vpn_sources_chain() {
+    iptables -t mangle -N VPN_SOURCES 2>/dev/null
+    iptables -t mangle -C VPN_SOURCES -j DROP 2>/dev/null || iptables -t mangle -A VPN_SOURCES -j DROP
+    while [ "$(iptables -t mangle -S VPN_SOURCES | grep -c '^-A')" -gt 1 ]; do
+        iptables -t mangle -D VPN_SOURCES 1 || break
+    done
+}
+
 # Setup NAT/masquerading for VPN traffic
 setup_nat() {
     # Check if NAT has already been configured
@@ -205,9 +237,10 @@ setup_nat() {
     # filter table (k3s adds its own) can let other sources through, and on ppp+ so it holds
     # whichever ppp interface comes up.
     if [ -n "${VPN_ALLOWED_SOURCES:-}" ]; then
-        iptables -t mangle -N VPN_SOURCES 2>/dev/null || iptables -t mangle -F VPN_SOURCES
+        # Leaves only the trailing DROP, so the chain is never empty and never falls through to RETURN.
+        reset_vpn_sources_chain
         for src in $VPN_ALLOWED_SOURCES; do
-            iptables -t mangle -A VPN_SOURCES -s "$src" -j RETURN
+            iptables -t mangle -I VPN_SOURCES 1 -s "$src" -j RETURN
         done
         # A source outside the list reaches only the destination its flow names.
         for flow in ${VPN_ALLOWED_FLOWS:-}; do
@@ -218,15 +251,29 @@ setup_nat() {
                 echo "WARNING: skipping VPN_ALLOWED_FLOWS entry '$flow', expected source>destination"
                 continue
             fi
-            iptables -t mangle -A VPN_SOURCES -s "$flow_src" -d "$flow_dst" -j RETURN \
+            iptables -t mangle -I VPN_SOURCES 1 -s "$flow_src" -d "$flow_dst" -j RETURN \
                 || echo "WARNING: could not add VPN_ALLOWED_FLOWS entry '$flow'"
         done
-        iptables -t mangle -A VPN_SOURCES -j DROP
+        # ppp+ covers whichever ppp interface comes up; the tun0 fallback is matched by name, so
+        # another tun-based VPN on the node is left alone.
         iptables -t mangle -C FORWARD -o ppp+ -j VPN_SOURCES 2>/dev/null \
             || iptables -t mangle -I FORWARD -o ppp+ -j VPN_SOURCES
+        case "$vpn_interface" in
+            tun*)
+                iptables -t mangle -C FORWARD -o "$vpn_interface" -j VPN_SOURCES 2>/dev/null \
+                    || iptables -t mangle -I FORWARD -o "$vpn_interface" -j VPN_SOURCES
+                prune_vpn_sources_jumps ppp+ "$vpn_interface"
+                ;;
+            *)
+                prune_vpn_sources_jumps ppp+
+                ;;
+        esac
         echo "Tunnel limited to: $VPN_ALLOWED_SOURCES${VPN_ALLOWED_FLOWS:+, flows: $VPN_ALLOWED_FLOWS}"
     elif [ -n "${VPN_ALLOWED_FLOWS:-}" ]; then
+        remove_vpn_sources_chain
         echo "WARNING: VPN_ALLOWED_FLOWS needs VPN_ALLOWED_SOURCES, ignoring it (tunnel is unrestricted)"
+    else
+        remove_vpn_sources_chain
     fi
 
     if [ -n "${VPN_LAN_BRIDGE:-}" ]; then
