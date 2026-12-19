@@ -27,6 +27,8 @@ patches:
   # and nothing else in the tunnel. The source is the pod CIDR
   # (10.42.0.0/16), but only ff-vm1's pods arrive unSNATed (flannel SNATs other nodes' pods
   # to their node IP), so it is not a cluster-wide opening.
+  # 192.168.19.86 is the PXE worker: its pods arrive SNATed to that address, and only need
+  # the HR portal.
   - patch: |
       apiVersion: apps/v1
       kind: Deployment
@@ -43,4 +45,4 @@ patches:
                   - name: VPN_LAN_BRIDGE
                     value: br0
                   - name: VPN_ALLOWED_FLOWS
-                    value: "10.42.0.0/16>185.46.182.0/24 10.42.0.0/16>10.251.48.231/32 10.42.0.0/16>10.251.48.232/32 10.42.0.0/16>10.251.48.241/32 10.42.0.0/16>10.251.48.242/32"
+                    value: "10.42.0.0/16>185.46.182.0/24 192.168.19.86/32>185.46.182.0/24 10.42.0.0/16>10.251.48.231/32 10.42.0.0/16>10.251.48.232/32 10.42.0.0/16>10.251.48.241/32 10.42.0.0/16>10.251.48.242/32"
