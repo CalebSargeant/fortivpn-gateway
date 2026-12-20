@@ -7,9 +7,13 @@ spec:
   # Two pods on the host network overlap in a rolling update: the new tunnel comes up as ppp1,
   # skips the split routes the old ppp0 still holds, and they vanish when the old pod stops.
   strategy:
-    type: Recreate
-    # Flux applies server-side: without this null the old rollingUpdate block stays and the API rejects Recreate.
-    rollingUpdate: null
+    # Step 1 of 2: Flux's server-side apply can't drop rollingUpdate because no field manager owns it
+    # (it was defaulted), so the API rejects Recreate. Declaring it here makes kustomize-controller its owner;
+    # the next change switches to Recreate and the owned field is then removed.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
   selector:
     matchLabels:
       app: fortivpn-gateway
