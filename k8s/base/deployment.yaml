@@ -4,6 +4,10 @@ metadata:
   name: fortivpn-gateway
 spec:
   replicas: 1
+  # Two pods on the host network overlap in a rolling update: the new tunnel comes up as ppp1,
+  # skips the split routes the old ppp0 still holds, and they vanish when the old pod stops.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: fortivpn-gateway
