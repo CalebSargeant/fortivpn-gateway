@@ -12,8 +12,10 @@ spec:
     # the next change switches to Recreate and the owned field is then removed.
     type: RollingUpdate
     rollingUpdate:
-      maxSurge: 25%
-      maxUnavailable: 25%
+      # Values differ from the live defaults on purpose: Flux skips objects without drift, so an
+      # identical block never gets applied and never gets an owner.
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: fortivpn-gateway
