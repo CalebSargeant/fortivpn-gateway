@@ -63,6 +63,9 @@ def get_1password_field(item_name, field_name, vault="Private"):
         logger.error(f"Failed to fetch {field_name} from 1Password: {e.stderr}")
         raise ValueError(f"Failed to fetch {field_name} from 1Password: {e.stderr}")
 
+OTP_WAIT_SECONDS = int(os.environ.get("OTP_WAIT_SECONDS", "20"))
+
+
 def get_1password_otp(item_name, vault="Private"):
     """Fetch TOTP code from 1Password using the CLI"""
     logger.debug(f"Fetching OTP from 1Password item '{item_name}' in vault '{vault}'")
@@ -166,7 +169,11 @@ def extract_cookie():
         
         otp_handled = False
         try:
-            otp_input = driver.find_element(By.CSS_SELECTOR, "input[type='tel'], input[name='otc']")
+            # Entra can take well over 3s to show the code page; a one-shot lookup missed it and the
+            # login then stalled on an empty "Enter code" form. Wait for it instead.
+            otp_input = WebDriverWait(driver, OTP_WAIT_SECONDS).until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "input[type='tel'], input[name='otc']"))
+            )
             logger.info("OTP page detected, fetching code from 1Password")
             otp_code = get_1password_otp(OP_ITEM_NAME, OP_VAULT)
             otp_input.clear()
@@ -261,6 +268,14 @@ def extract_cookie():
                         logger.info(f"Found {len(submit_buttons)} submit button(s)")
                         for idx, button in enumerate(submit_buttons):
                             logger.info(f"Button {idx}: value='{button.get_attribute('value')}', id='{button.get_attribute('id')}'")
+                        # A code page that showed up late still needs the code before Verify is clicked
+                        try:
+                            late_otp = driver.find_element(By.CSS_SELECTOR, "input[name='otc']")
+                            if late_otp.is_displayed() and not late_otp.get_attribute("value"):
+                                logger.info("Code page found late, entering OTP from 1Password")
+                                late_otp.send_keys(get_1password_otp(OP_ITEM_NAME, OP_VAULT))
+                        except Exception as late_otp_error:
+                            logger.debug(f"No late OTP field: {late_otp_error}")
                         # Click the first clickable button
                         for button in submit_buttons:
                             if button.is_displayed() and button.is_enabled():
