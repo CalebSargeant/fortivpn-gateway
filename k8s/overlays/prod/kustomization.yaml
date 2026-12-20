@@ -7,7 +7,7 @@ resources:
   - ghcr-pull-secret.enc.yaml
 images:
   - name: ghcr.io/calebsargeant/fortivpn-gateway-cookie
-    newTag: v1.5.0 # {"$imagepolicy": "flux-system:cookie:tag"}
+    newTag: pr-47 # {"$imagepolicy": "flux-system:cookie:tag"}
   - name: ghcr.io/calebsargeant/fortivpn-gateway-vpn
     newTag: v1.5.0 # {"$imagepolicy": "flux-system:vpn:tag"}
   - name: ghcr.io/calebsargeant/fortivpn-gateway-bgp
