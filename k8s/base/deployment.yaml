@@ -8,6 +8,8 @@ spec:
   # skips the split routes the old ppp0 still holds, and they vanish when the old pod stops.
   strategy:
     type: Recreate
+    # Flux applies server-side: without this null the old rollingUpdate block stays and the API rejects Recreate.
+    rollingUpdate: null
   selector:
     matchLabels:
       app: fortivpn-gateway
