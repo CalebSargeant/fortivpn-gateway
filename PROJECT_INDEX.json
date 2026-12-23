@@ -1,6 +1,6 @@
 {
   "name": "fortivpn-gateway",
-  "version": "1.5.0",
+  "version": "1.7.7",
   "description": "Kubernetes-based FortiVPN gateway with automatic Microsoft SAML authentication and BGP routing to MikroTik.",
   "language": "python",
   "runtime": "python3",
@@ -38,7 +38,7 @@
   "key_files": {
     "cookie_auth.py": "Selenium-based SAML cookie extraction script (Microsoft SSO + 1Password + OTP).",
     "docker-bake.hcl": "Multi-image Docker Buildx Bake configuration.",
-    "scripts/bird.conf.template": "BIRD BGP daemon configuration template (envsubst-rendered at runtime).",
+    "scripts/bird.conf.template": "BIRD BGP daemon configuration template (sed-rendered at runtime by bgp-entrypoint.sh).",
     "scripts/e2e-local-k8s.sh": "Local E2E validator for the running Kubernetes deployment.",
     ".sops.yaml": "SOPS age-key configuration.",
     "secret.yaml.example": "Template for Kubernetes Secret (OP_SERVICE_ACCOUNT_TOKEN, VPN_GATEWAY, BGP_* vars).",
