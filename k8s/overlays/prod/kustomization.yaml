@@ -7,7 +7,12 @@ resources:
   - ghcr-pull-secret.enc.yaml
 images:
   - name: ghcr.io/calebsargeant/fortivpn-gateway-cookie
-    newTag: v1.5.0 # {"$imagepolicy": "flux-system:cookie:tag"}
+    # Temporary pin to the build of #47 until a release image exists (the v1.7.6 and
+    # v1.7.7 promote jobs failed). The digest wins over newTag, so a rebuilt or re-pushed
+    # pr-47 cannot change prod. The $imagepolicy marker is removed on purpose so image
+    # automation leaves this alone; restore it with the release tag.
+    newTag: pr-47
+    digest: sha256:4d74ff77e3d83926e04d1804157088012e08ec46df6f50e22e681551f6d59d61
   - name: ghcr.io/calebsargeant/fortivpn-gateway-vpn
     newTag: v1.5.0 # {"$imagepolicy": "flux-system:vpn:tag"}
   - name: ghcr.io/calebsargeant/fortivpn-gateway-bgp
