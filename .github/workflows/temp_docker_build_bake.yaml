@@ -82,6 +82,11 @@ on:
         required: false
         type: string
         default: ''
+      promote_wait_attempts:
+        description: 'How many times (30s apart) to look for the pr-<number> image before failing the promote.'
+        required: false
+        type: string
+        default: '60'
       registry:
         description: 'Container registry'
         required: false
@@ -293,21 +298,39 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Promote PR image tag
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE_NAME: ${{ steps.image.outputs.full_name }}
+          PR_NUMBER: ${{ inputs.promote_pr_number }}
+          TARGET_VERSION: ${{ steps.version.outputs.version }}
+          ATTEMPTS: ${{ inputs.promote_wait_attempts }}
         run: |
-          SOURCE_TAG="${{ inputs.registry }}/${{ steps.image.outputs.full_name }}:pr-${{ inputs.promote_pr_number }}"
-          TARGET_TAG="${{ inputs.registry }}/${{ steps.image.outputs.full_name }}:${{ steps.version.outputs.version }}"
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "::error::promote_pr_number must be digits only"
+            exit 1
+          fi
+          if [[ ! "${ATTEMPTS}" =~ ^[0-9]+$ ]] || [[ "${ATTEMPTS}" -lt 1 ]]; then
+            echo "::error::promote_wait_attempts must be a positive integer"
+            exit 1
+          fi
+          SOURCE_TAG="${REGISTRY}/${IMAGE_NAME}:pr-${PR_NUMBER}"
+          TARGET_TAG="${REGISTRY}/${IMAGE_NAME}:${TARGET_VERSION}"
           echo "Promoting ${SOURCE_TAG} -> ${TARGET_TAG}"
-          # The PR build may still be pushing when a release is cut: wait up to ~30 minutes.
-          ATTEMPTS="${PROMOTE_WAIT_ATTEMPTS:-60}"
+          # The PR build may still be pushing when a release is cut: wait (30s per attempt).
           for i in $(seq 1 "${ATTEMPTS}"); do
-            if docker buildx imagetools inspect "${SOURCE_TAG}" > /dev/null 2>&1; then
+            if OUT=$(docker buildx imagetools inspect "${SOURCE_TAG}" 2>&1); then
               docker buildx imagetools create --tag "${TARGET_TAG}" "${SOURCE_TAG}"
               exit 0
+            fi
+            # Only "not found" is worth retrying; auth or network errors fail fast.
+            if ! grep -qiE 'not found|manifest unknown|no such manifest' <<< "${OUT}"; then
+              echo "::error::Could not inspect ${SOURCE_TAG}: ${OUT}"
+              exit 1
             fi
             echo "(${i}/${ATTEMPTS}) ${SOURCE_TAG} not found yet; retrying in 30s"
             sleep 30
           done
-          echo "::error::${SOURCE_TAG} was not found after waiting. Make sure the build for PR ${{ inputs.promote_pr_number }} has finished pushing, then re-run this job."
+          echo "::error::${SOURCE_TAG} was not found after waiting. Make sure the build for PR ${PR_NUMBER} has finished pushing, then re-run this job."
           exit 1
 
   build:
