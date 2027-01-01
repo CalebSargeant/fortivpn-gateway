@@ -1,6 +1,8 @@
 {
+  "generated": "2026-12-30",
+  "summary": "Kubernetes FortiVPN gateway in three containers: cookie (Selenium SAML login to Microsoft SSO, 1Password for credentials and OTP) writes a session cookie to /shared; vpn (openfortivpn) consumes it and brings up the PPP tunnel; bgp (BIRD) peers with the MikroTik router and advertises VPN routes. Built by docker-bake, deployed from k8s/.",
   "name": "fortivpn-gateway",
-  "version": "1.5.0",
+  "version": "1.8.0",
   "description": "Kubernetes-based FortiVPN gateway with automatic Microsoft SAML authentication and BGP routing to MikroTik.",
   "language": "python",
   "runtime": "python3",
@@ -14,6 +16,67 @@
     "vpn_container": "scripts/vpn-entrypoint.sh",
     "bgp_container": "scripts/bgp-entrypoint.sh"
   },
+  "modules": {
+    "cookie_auth": {
+      "path": "cookie_auth.py",
+      "purpose": "SAML login to Microsoft SSO via Selenium; credentials and OTP from 1Password CLI; writes session cookie to COOKIE_FILE.",
+      "exports": ["get_1password_field", "get_1password_otp", "extract_cookie", "cookie_refresh_loop"],
+      "depends_on": []
+    },
+    "cookie_container": {
+      "path": "scripts/cookie-sidecar-entrypoint.sh",
+      "purpose": "Container start script; execs cookie_auth.py.",
+      "exports": [],
+      "depends_on": ["cookie_auth"]
+    },
+    "vpn_container": {
+      "path": "scripts/vpn-entrypoint.sh",
+      "purpose": "Reads /shared/vpn_cookie.txt, writes /tmp/openfortivpn.conf, runs openfortivpn with backoff (30s to 900s), configures NAT.",
+      "exports": [],
+      "depends_on": ["cookie_container"]
+    },
+    "bgp_container": {
+      "path": "scripts/bgp-entrypoint.sh",
+      "purpose": "Detects local IP, renders scripts/bird.conf.template, runs BIRD peering with BGP_NEIGHBOR_IP; requires VPN_GATEWAY for route filtering.",
+      "exports": [],
+      "depends_on": ["vpn_container"]
+    },
+    "k8s": {
+      "path": "k8s/base/",
+      "purpose": "Kubernetes Deployment and kustomization; prod overlay in k8s/overlays/prod/ with SOPS-encrypted secrets.",
+      "exports": [],
+      "depends_on": []
+    },
+    "docker_bake": {
+      "path": "docker-bake.hcl",
+      "purpose": "Default group builds the cookie, vpn and bgp images (Dockerfile.cookie, Dockerfile.vpn, Dockerfile.bgp).",
+      "exports": [],
+      "depends_on": ["cookie_container", "vpn_container", "bgp_container"]
+    },
+    "e2e_validator": {
+      "path": "scripts/e2e-local-k8s.sh",
+      "purpose": "kubectl-based check of the fortivpn-gateway deployment in the networking namespace.",
+      "exports": [],
+      "depends_on": ["k8s"]
+    }
+  },
+  "callgraph_highlights": [
+    {
+      "caller": "scripts/cookie-sidecar-entrypoint.sh",
+      "calls": ["cookie_auth.py __main__"],
+      "note": "Initial extract_cookie only if COOKIE_FILE is missing; cookie_refresh_loop only when CONTINUOUS_REFRESH=true."
+    },
+    {
+      "caller": "cookie_auth.py:extract_cookie",
+      "calls": ["get_1password_field", "get_1password_otp"],
+      "note": "OTP is fetched on the MFA prompt, including a late retry (line ~276)."
+    },
+    {
+      "caller": "cookie_auth.py:cookie_refresh_loop",
+      "calls": ["extract_cookie"],
+      "note": "Re-extracts when the cookie file is deleted (VPN requested re-auth) or REFRESH_INTERVAL elapses; retries after 60s on error."
+    }
+  ],
   "containers": {
     "cookie": {
       "dockerfile": "Dockerfile.cookie",
@@ -38,7 +101,7 @@
   "key_files": {
     "cookie_auth.py": "Selenium-based SAML cookie extraction script (Microsoft SSO + 1Password + OTP).",
     "docker-bake.hcl": "Multi-image Docker Buildx Bake configuration.",
-    "scripts/bird.conf.template": "BIRD BGP daemon configuration template (envsubst-rendered at runtime).",
+    "scripts/bird.conf.template": "BIRD BGP daemon configuration template (sed-rendered at runtime by bgp-entrypoint.sh).",
     "scripts/e2e-local-k8s.sh": "Local E2E validator for the running Kubernetes deployment.",
     ".sops.yaml": "SOPS age-key configuration.",
     "secret.yaml.example": "Template for Kubernetes Secret (OP_SERVICE_ACCOUNT_TOKEN, VPN_GATEWAY, BGP_* vars).",
